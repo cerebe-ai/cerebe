@@ -15,6 +15,9 @@ on:
       - ".github/workflows/examples-smoke.yml"
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 concurrency:
   group: examples-smoke-${{ github.ref }}
   cancel-in-progress: true
