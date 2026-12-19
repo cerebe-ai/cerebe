@@ -36,7 +36,9 @@ mkdir -p "$HOME_DIR" "$XDG_CONFIG" "$XDG_DATA" "$XDG_CACHE" "$TMP_DIR" "$REPO" "
 
 # Release object fetched authenticated when gh is available; install.sh itself
 # runs under env -i with no token and still performs every signature/provenance check.
-if command -v gh >/dev/null 2>&1; then
+if [ -n "${TEST_RELEASE_JSON:-}" ]; then
+  cp "$TEST_RELEASE_JSON" "$W/release.json"
+elif command -v gh >/dev/null 2>&1; then
   gh api "repos/cerebe-ai/cerebe/releases/tags/v${V}" > "$W/release.json"
 else
   curl -fsSL -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
