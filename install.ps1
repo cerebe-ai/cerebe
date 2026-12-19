@@ -2,7 +2,9 @@
 # Before extraction: verify the checksum bundle, archive provenance, then hashes.
 # No parameter or environment variable skips verification.
 # Windows persists the selected directory in the user PATH, including overrides.
-# "Binaries-only" skips repository setup.
+# "Binaries-only" skips home setup and doctor checks.
+# With no override set, runs $HOME-only `cerebe setup --scope home` (never
+# mutating tracked repository files) and `cerebe doctor` inside a git repo.
 # Env overrides (same meanings as install.sh):
 #   CEREBE_VERSION       pin a release, optionally prefixed with v
 #   CEREBE_INSTALL_DIR   install target AND binaries-only
@@ -198,15 +200,19 @@
             }
         }
         if ($env:CEREBE_INSTALL_DIR -or $env:CI -or $env:CEREBE_SKIP_REPO) { return }
-        $root = Git-Root
-        if (!$root) { Write-Host 'Not a git repository; binaries only.'; return }
         $env:CEREBE_BIN = Join-Path $directory 'cerebe.exe'
+        # ADR 0096 Rule 5 / ADR 0177: wire only $HOME harnesses; never run
+        # `cerebe init` or `cerebe install`, and never mutate or stage tracked repo files.
+        Push-Location $originalDirectory
+        try {
+            if ((Run-Installed $env:CEREBE_BIN @('setup', '--scope', 'home')) -ne 0) {
+                Refuse 'repository-setup' 'cerebe setup --scope home failed' 'Correct the error printed by cerebe setup --scope home, then rerun cerebe setup --scope home'
+            }
+        } finally { Pop-Location }
+        $root = Git-Root
+        if (!$root) { Write-Host 'Not a git repository; skipping repo doctor checks.'; return }
         Push-Location $root
         try {
-            $setup = if (Test-Path -LiteralPath 'cerebe/config.json' -PathType Leaf) { 'init' } else { 'install' }
-            if ((Run-Installed $env:CEREBE_BIN @($setup)) -ne 0) {
-                Refuse 'repository-setup' "cerebe $setup failed" "Correct the error printed by cerebe $setup, then rerun cerebe $setup from the repository root"
-            }
             if ((Run-Installed $env:CEREBE_BIN @('doctor')) -ne 0) {
                 Refuse 'repository-doctor' 'cerebe doctor reported a blocking row' 'Apply the fix shown on each blocking doctor row, then rerun cerebe doctor from the repository root'
             }

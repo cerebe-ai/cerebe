@@ -61,8 +61,18 @@ try {
         $manifest = if (Test-Path "$dir/assets/checksums.txt") { Get-Content "$dir/assets/checksums.txt" -Raw | ConvertTo-Json -Compress } else { 'not generated' }
         throw "POSIX oracle did not reach the binaries (exit $code): $(Get-Content "$dir/out" -Raw); manifest: $manifest"
     }
-    $calls = @(Get-Content "$dir/calls" | Where-Object { $_ -match '^cerebe (install|init|doctor)$' })
+    $calls = @(Get-Content "$dir/calls" | Where-Object { $_ -match '^cerebe (setup|install|init|doctor)( |$)' })
     if (($calls -join ';') -ne ($Expected -join ';') -or (($code -ne 0) -ne $ShouldFail)) {
         throw "POSIX parity failed for $Mode : $(Get-Content "$dir/out" -Raw)"
+    }
+    if ($Mode -ne 'outside') {
+        $status = @(& git -C $Case.Cwd status --porcelain)
+        if ($LASTEXITCODE -ne 0 -or ($status -join '')) {
+            throw "POSIX oracle mutated repository for $Mode : $($status -join '; ')"
+        }
+        $staged = @(& git -C $Case.Cwd diff --cached)
+        if ($LASTEXITCODE -ne 0 -or ($staged -join '')) {
+            throw "POSIX oracle staged repository changes for $Mode : $($staged -join '; ')"
+        }
     }
 } finally { foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) } }

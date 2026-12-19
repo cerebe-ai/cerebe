@@ -204,21 +204,45 @@ function EC3 {
     } finally { $env:PATH = $old }
     Write-Host 'EC3 passed: per-user default, repeated PATH update, fresh cmd/PowerShell sessions'
 }
+function Assert-RepoClean($RepoDir) {
+    $status = @(& git -C $RepoDir status --porcelain)
+    Assert ($LASTEXITCODE -eq 0) "git status failed for $RepoDir"
+    Assert ($status.Count -eq 0 -or !($status -join '')) "repo working tree dirty: $($status -join '; ')"
+    $staged = @(& git -C $RepoDir diff --cached)
+    Assert ($LASTEXITCODE -eq 0) "git diff --cached failed for $RepoDir"
+    Assert ($staged.Count -eq 0 -or !($staged -join '')) "repo index has staged changes: $($staged -join '; ')"
+}
+function Init-FixtureRepo($RepoDir, [bool]$WithConfig = $false) {
+    & git -C $RepoDir init -q; Assert ($LASTEXITCODE -eq 0) 'git fixture failed'
+    Set-Content "$RepoDir/AGENTS.md" '# Fixture AGENTS' -Encoding ASCII
+    Set-Content "$RepoDir/README.txt" 'tracked' -Encoding ASCII
+    if ($WithConfig) {
+        New-Item -ItemType Directory "$RepoDir/cerebe" | Out-Null
+        Set-Content "$RepoDir/cerebe/config.json" '{}' -Encoding ASCII
+    }
+    & git -C $RepoDir add -A; Assert ($LASTEXITCODE -eq 0) 'git add failed'
+    & git -C $RepoDir -c user.name=Test -c user.email=test@example.com commit -q -m 'fixture repo'
+    Assert ($LASTEXITCODE -eq 0) 'git commit failed'
+}
 function EC4 {
-    foreach ($mode in @('install', 'init', 'doctor-blocks', 'outside', 'CI', 'CEREBE_SKIP_REPO', 'CEREBE_INSTALL_DIR')) {
+    foreach ($mode in @('fresh-repo', 'adopted-repo', 'doctor-blocks', 'outside', 'CI', 'CEREBE_SKIP_REPO', 'CEREBE_INSTALL_DIR')) {
         $envs = @{ CEREBE_INSTALL_DIR = '' }
         if ($mode -eq 'CI' -or $mode -eq 'CEREBE_SKIP_REPO') { $envs[$mode] = '1' }
         if ($mode -eq 'doctor-blocks') { $envs.STUB_DOCTOR_FAIL = '1' }
         $case = Case "repo-$mode" $envs {
             param($c)
-            if ($mode -ne 'outside') { & git -C $c.Cwd init -q; Assert ($LASTEXITCODE -eq 0) 'git fixture failed' }
-            if ($mode -eq 'init') { New-Item -ItemType Directory "$($c.Cwd)/cerebe" | Out-Null; Set-Content "$($c.Cwd)/cerebe/config.json" '{}' }
+            if ($mode -ne 'outside') { Init-FixtureRepo $c.Cwd ($mode -eq 'adopted-repo') }
             if ($mode -eq 'CEREBE_INSTALL_DIR') { $c.Env.CEREBE_INSTALL_DIR = "$($c.Directory)/install" }
         }
-        $calls = @(Get-Content "$($case.Directory)/tools" | Where-Object { $_ -match '^cerebe (install|init|doctor)$' })
-        $expected = if ($mode -eq 'init') { @('cerebe init', 'cerebe doctor') } elseif ($mode -in @('install', 'doctor-blocks')) { @('cerebe install', 'cerebe doctor') } else { @() }
-        Assert (($calls -join ';') -eq ($expected -join ';')) "wrong setup dispatch for $mode"
+        $calls = @(Get-Content "$($case.Directory)/tools" | Where-Object { $_ -match '^cerebe (setup|install|init|doctor)( |$)' })
+        $expected = if ($mode -in @('fresh-repo', 'adopted-repo', 'doctor-blocks')) {
+            @('cerebe setup --scope home', 'cerebe doctor')
+        } elseif ($mode -eq 'outside') {
+            @('cerebe setup --scope home')
+        } else { @() }
+        Assert (($calls -join ';') -eq ($expected -join ';')) "wrong setup dispatch for $mode : $($calls -join ';')"
         Assert (($case.Code -ne 0) -eq ($mode -eq 'doctor-blocks')) "wrong doctor status for $mode"
+        if ($mode -ne 'outside') { Assert-RepoClean $case.Cwd }
         if ($mode -eq 'doctor-blocks') {
             Refusal-Message $case 'repository-doctor'
             Assert ($case.Output.Contains('fixture doctor: blocking row')) 'blocking doctor diagnostic was lost'
@@ -226,7 +250,19 @@ function EC4 {
         # POSIX oracle exercises the shipped install.sh under the same inputs.
         & "$PSScriptRoot/repo-parity.ps1" $case $mode $expected ($case.Code -ne 0)
     }
-    Write-Host 'EC4 passed: repository dispatch and doctor status equal install.sh'
+    # Negative controls: Assert-RepoClean must catch tracked edits and staged files.
+    $dirtyMod = Join-Path $work 'dirty-mod'
+    New-Item -ItemType Directory -Path $dirtyMod -Force | Out-Null
+    Init-FixtureRepo $dirtyMod
+    Add-Content "$dirtyMod/AGENTS.md" 'mutated'
+    Must-Fail { Assert-RepoClean $dirtyMod } 'repo working tree dirty'
+    $dirtyStaged = Join-Path $work 'dirty-staged'
+    New-Item -ItemType Directory -Path $dirtyStaged -Force | Out-Null
+    Init-FixtureRepo $dirtyStaged
+    Set-Content "$dirtyStaged/new.txt" 'staged' -Encoding ASCII
+    & git -C $dirtyStaged add new.txt; Assert ($LASTEXITCODE -eq 0) 'git add negative control failed'
+    Must-Fail { Assert-RepoClean $dirtyStaged } 'repo working tree dirty'
+    Write-Host 'EC4 passed: $HOME-only setup dispatch, zero repo mutations, and doctor status equal install.sh'
 }
 function EC5 {
     $api = Case 'latest' @{ CEREBE_VERSION = ''; CEREBE_RELEASE_JSON = '' }; Installed $api
@@ -316,11 +352,12 @@ function EC15 {
     $installedFailure = Case 'installed-command-fails' @{ STUB_FAIL_COMMAND = '--version' }
     Refusal-Message $installedFailure 'installed-binary'
     Assert ($installedFailure.Output.Contains('fixture command failed: --version')) 'installed command diagnostic was lost'
-    $setupFailure = Case 'setup-command-fails' @{ CEREBE_INSTALL_DIR = ''; STUB_FAIL_COMMAND = 'install' } {
-        param($c); & git -C $c.Cwd init -q; Assert ($LASTEXITCODE -eq 0) 'git fixture failed'
+    $setupFailure = Case 'setup-command-fails' @{ CEREBE_INSTALL_DIR = ''; STUB_FAIL_COMMAND = 'setup' } {
+        param($c); Init-FixtureRepo $c.Cwd
     }
     Refusal-Message $setupFailure 'repository-setup'
-    Assert ($setupFailure.Output.Contains('fixture command failed: install')) 'repository setup diagnostic was lost'
+    Assert ($setupFailure.Output.Contains('fixture command failed: setup')) 'repository setup diagnostic was lost'
+    Assert-RepoClean $setupFailure.Cwd
     Refused (Case 'unreadable-release-json' @{ CEREBE_RELEASE_JSON = "$work/absent.json" }) 'installer-operation'
     Refusal-Coverage $source
 

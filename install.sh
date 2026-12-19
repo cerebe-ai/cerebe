@@ -1,11 +1,14 @@
 #!/bin/sh
-# Cerebe CLI installer — provenance-verified binaries onto PATH, then (when
-# this is a laptop in a git repo) configure that repo. One line:
+# Cerebe CLI installer — provenance-verified binaries onto PATH, then (unless
+# binaries-only) $HOME-only `cerebe setup --scope home` and (inside a git
+# repo) `cerebe doctor`. One line:
 #
 #   curl -fsSL https://cerebe.ai/install.sh | sh
 #
-# Run it from the repo you want adopted. CI (`CI` set) and CEREBE_SKIP_REPO=1
-# stay binaries-only. No prompt — curl|sh has no stdin. No local critics.
+# Never runs `cerebe init` or `cerebe install` and never modifies or stages
+# tracked repository files (ADR 0096 Rule 5 / ADR 0177). CI (`CI` set),
+# CEREBE_INSTALL_DIR, and CEREBE_SKIP_REPO=1 stay binaries-only. No prompt —
+# curl|sh has no stdin. No local critics.
 #
 # Before a binary is extracted, the release must prove its origin. There is
 # no flag and no environment variable that skips this:
@@ -19,8 +22,9 @@
 #   CEREBE_VERSION=9.5.0     pin a version (default: latest stable). A release
 #                            with no signature or provenance is refused.
 #   CEREBE_INSTALL_DIR=DIR   install target AND binaries-only (CI / soak).
-#                            Default /usr/local/bin or ~/.local/bin also
-#                            configures this git repo.
+#                            Default /usr/local/bin or ~/.local/bin also runs
+#                            $HOME-only `cerebe setup --scope home` (and
+#                            `cerebe doctor` inside a git repo).
 #   CEREBE_SKIP_REPO=1       binaries only, even with the default install dir
 #   CEREBE_RELEASE_JSON=FILE the release object for the CEREBE_VERSION pin,
 #                            already fetched (GET .../releases/tags/v<pin>).
@@ -62,7 +66,6 @@ SLSA_VERIFIER_REPO=slsa-framework/slsa-verifier
 VERSION="${CEREBE_VERSION:-}"
 VERSION="${VERSION#v}"
 # Capture the caller's directory before we cd into the download temp.
-# That is the repo the one-liner is supposed to configure.
 ORIG_CWD=$(pwd)
 
 log()  { printf '  %s\n' "$*"; }
@@ -338,31 +341,28 @@ printf '\nInstalled: %s → %s\n' "$BINARIES" "$DIR"
 "$DIR/cerebe" --version || err "just-installed cerebe did not run"
 case ":$PATH:" in *":$DIR:"*) : ;; *) printf 'PATH:      add %s to your PATH\n' "$DIR";; esac
 
-# --- this repo (laptop only) ----------------------------------------------
+# --- home setup (laptop only; zero repo mutation) --------------------------
 # Reusable workflows run this script under env -i with CEREBE_INSTALL_DIR
 # set to $RUNNER_TEMP. That isolated dir is the CI signal — not $CI.
 # A prompt cannot work on curl|sh.
 if [ -n "${CEREBE_INSTALL_DIR:-}" ] || [ -n "${CI:-}" ] || [ -n "${CEREBE_SKIP_REPO:-}" ]; then
-  log "Skipping repo setup (isolated install dir or CI)."
+  log "Skipping home setup (isolated install dir or CI)."
   exit 0
 fi
+# Hooks resolve CEREBE_BIN before PATH. Export the just-installed binary so
+# subsequent invocations work even if $DIR is not on this shell's PATH yet.
+export CEREBE_BIN="$DIR/cerebe"
+export PATH="$DIR:$PATH"
+# ADR 0096 Rule 5 / ADR 0177: wire only $HOME harnesses; never run
+# `cerebe init` or `cerebe install`, and never mutate or stage tracked repo files.
+log "Configuring workstation harnesses in \$HOME (cerebe setup --scope home)."
+(cd "$ORIG_CWD" && "$DIR/cerebe" setup --scope home)
 if ! command -v git >/dev/null 2>&1 \
    || ! git -C "$ORIG_CWD" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  printf '\nNot a git repository — binaries only.\n'
-  printf 'Re-run the same curl from the repo you want adopted.\n'
+  printf '\nNot a git repository — skipping repo doctor checks.\n'
+  printf 'Run cerebe doctor inside a git repository when ready.\n'
   exit 0
 fi
 GIT_ROOT=$(git -C "$ORIG_CWD" rev-parse --show-toplevel) || err "could not resolve git root"
-# Hooks resolve CEREBE_BIN before PATH. Export the just-installed binary so
-# the next commit works even if $DIR is not on this shell's PATH yet.
-export CEREBE_BIN="$DIR/cerebe"
-export PATH="$DIR:$PATH"
-if [ -f "$GIT_ROOT/cerebe/config.json" ]; then
-  log "Configuring this repo (cerebe init — already adopted)."
-  (cd "$GIT_ROOT" && "$DIR/cerebe" init)
-else
-  log "Configuring this repo (cerebe install — empty fleet, no local critics)."
-  (cd "$GIT_ROOT" && "$DIR/cerebe" install)
-fi
 # doctor is the proof the one-liner finished; a blocking row fails the install.
 (cd "$GIT_ROOT" && "$DIR/cerebe" doctor)

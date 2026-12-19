@@ -32,9 +32,10 @@ Windows (Command Prompt or PowerShell):
 powershell -ExecutionPolicy ByPass -c "irm https://cerebe.ai/install.ps1 | iex"
 ```
 
-Run it **from the repo you want to adopt**. It puts the compiled `cerebe` and `cyclone`
-binaries on your PATH and — when you run it inside a git repo on your computer — wires
-that repo up. Before it extracts anything, it checks the release's keyless checksum
+It puts the compiled `cerebe` and `cyclone` binaries on your PATH, runs `$HOME`-only
+`cerebe setup --scope home` to wire detected AI harnesses without modifying tracked
+repository files, and — when run inside a git repo — runs `cerebe doctor`.
+Before it extracts anything, it checks the release's keyless checksum
 signature and SLSA provenance, then each archive's sha256. A release with no signature
 or no provenance is refused. There is no flag to skip that. No npm, no pip, no Docker.
 On macOS and Linux, use `curl` and `git`; on Windows, use PowerShell and `git`.
@@ -44,7 +45,7 @@ through the runtime's `cygpath`; native and relative paths stay as supplied.
 `CI` and all other `CEREBE_` values pass through unchanged.
 
 - **Pin a version (POSIX):** `curl -fsSL … | CEREBE_VERSION=9.5.0 sh` (the first signed stable; older releases are refused)
-- **Binaries only** (CI, or don't touch the repo): set `CI=1` or `CEREBE_SKIP_REPO=1`.
+- **Binaries only** (CI, or skip `cerebe setup` and `cerebe doctor`): set `CI=1`, `CEREBE_SKIP_REPO=1`, or `CEREBE_INSTALL_DIR`.
 - **Manual Windows install:** if you cannot run PowerShell, download the
   `cerebe_*_windows_*.zip` and `cyclone_*_windows_*.zip` archives from
   [Releases](https://github.com/cerebe-ai/cerebe/releases) and put them on your PATH.
@@ -66,19 +67,20 @@ cerebe doctor      # checks binaries, repo config, and any local critics
 
 ## What that one line does
 
-Running the installer inside a git repo writes a clean, committable contract and arms your
-git hooks — nothing hidden, nothing that phones home:
+The installer leaves tracked repository files untouched — it never runs `cerebe init`
+or `cerebe install`:
 
-| It writes | Role |
+| Step | What it does |
 |---|---|
-| `cerebe.yaml` | How this repo behaves — doctrine, denied commands, hooks, optional local fleet |
-| `AGENTS.md` + `CLAUDE.md` | What every coding agent reads (seeded only if missing) |
-| `cerebe/config.json` | Local CLI runtime — **0 critics, quorum 0** on day one |
-| git hooks | Post-commit review + pre-push gate (both no-op until you enable a critic) |
+| Verified install | Places `cerebe` and `cyclone` on your PATH after bundle, provenance, and sha256 checks |
+| `cerebe setup --scope home` | Wires detected developer harnesses and hooks strictly under `$HOME` (zero repo mutations) |
+| `cerebe doctor` | Runs environment checks when invoked inside a git repository |
+
+Optional single-maintainer repo setup for committed `cerebe.yaml` config and git hooks
+remains `cerebe install` (or `cerebe init` on a repo that already has `cerebe/config.json`).
 
 **Day one is lights-out.** With an empty fleet, `cerebe review` and `cerebe gate-push`
-**skip** — You opt in to reviewwhen you're ready. Detected AI CLIs 
-on your machine are printed as a suggestion.
+**skip** — you opt in to review when you're ready.
 
 ---
 
