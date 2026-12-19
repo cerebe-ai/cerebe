@@ -183,18 +183,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Run unprivileged so /usr/local/bin is non-writable (exercises $HOME/.local/bin fallback)
-          # and copy inputs to a world-readable temp dir in case $HOME has restricted traverse bits.
+          # Run as an unprivileged user inside ubuntu:24.04 so /usr/local/bin is
+          # root-owned 0755 (non-writable), exercising the $HOME/.local/bin fallback
+          # with zero host mutation and no token passed into the container.
           t=$(mktemp -d)
           trap 'rm -rf "$t"' EXIT
           chmod 0755 "$t"
           cp install.sh tests/install/signed-default-flow.sh "$t/"
           gh api repos/cerebe-ai/cerebe/releases/tags/v9.32.0-beta.23 > "$t/release.json"
           chmod 0644 "$t/install.sh" "$t/signed-default-flow.sh" "$t/release.json"
-          sudo -u nobody env \
-            TEST_RELEASE_JSON="$t/release.json" \
-            INSTALLER="$t/install.sh" \
-            sh "$t/signed-default-flow.sh"
+          docker run --rm -v "$t:/w:ro" ubuntu:24.04 sh -c '
+            set -eu
+            apt-get update -qq >/dev/null
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl git tar gzip >/dev/null
+            useradd -m -s /bin/sh smoke
+            su -s /bin/sh smoke -c "TEST_RELEASE_JSON=/w/release.json INSTALLER=/w/install.sh sh /w/signed-default-flow.sh"
+          '
 
   shellcheck:
     runs-on: ubuntu-latest
