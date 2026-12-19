@@ -123,6 +123,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/install/signed.ps1
+      - name: Signed default-flow smoke test (v9.32.0-beta.23)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/install/signed-default-flow.ps1
 
   offline:
     name: ${{ matrix.os }} · ${{ matrix.shell }}
@@ -165,7 +169,7 @@ jobs:
         run: docker run --rm -v "$PWD:/w:ro" -w /w alpine:3 sh tests/install/windows-handoff.sh
 
   signed:
-    name: signed v9.5.0
+    name: signed v9.5.0 and default flow (v9.32.0-beta.23)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -175,6 +179,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh tests/install/signed-v9.5.0.sh
+      - name: Verify the signed default installer flow (setup --scope home + doctor)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tests/install/signed-default-flow.sh
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -184,7 +192,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: shellcheck
-        run: shellcheck --version && shellcheck -s sh install.sh tests/install/run.sh tests/install/windows-handoff.sh tests/install/signed-v9.5.0.sh tests/setup/run.sh
+        run: shellcheck --version && shellcheck -s sh install.sh tests/install/run.sh tests/install/windows-handoff.sh tests/install/signed-v9.5.0.sh tests/install/signed-default-flow.sh tests/setup/run.sh
 
       - name: Setup action pins the verifiers and runs install.sh
         run: sh tests/setup/run.sh
