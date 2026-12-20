@@ -351,6 +351,138 @@ lands "the wrong identity is refused only by the identity flag"
 INSTALLER=$saved
 refuses "asset download fails" "download failed: $A" cerebe STUB_ASSETS="$(assets_with gone rm "$A")"
 
+# --- home-only setup (ADR 0096 Rule 5 / ADR 0177) ------------------------------
+# Offline unit fixture: stubs `cerebe` for deterministic installer branching and
+# error-handling tests. End-to-end verification against the real signed v9.32.0
+# release binary (without CEREBE_INSTALL_DIR, CI, or CEREBE_SKIP_REPO) runs in
+# tests/install/signed-default-flow.sh and tests/install/signed-default-flow.ps1.
+mkdir -p "$W/assets-home" "$W/src-home"
+for b in cerebe cyclone; do
+  cat > "$W/src-home/$b" <<'STUB'
+#!/bin/sh
+b=${0##*/}
+if [ -n "${STUB_CEREBE_LOG:-}" ]; then
+  printf '%s %s\n' "$b" "$*" >> "$STUB_CEREBE_LOG"
+fi
+if [ "${1:-}" = "--version" ]; then
+  echo "$b v${STUB_BIN_VERSION:-8.17.1}"
+  exit 0
+fi
+if [ "${1:-}" = "setup" ] && [ -n "${STUB_SETUP_FAIL:-}" ]; then
+  echo "fixture setup: failed" >&2
+  exit 1
+fi
+if [ "${1:-}" = "doctor" ] && [ -n "${STUB_DOCTOR_FAIL:-}" ]; then
+  echo "fixture doctor: blocking row" >&2
+  exit 1
+fi
+exit 0
+STUB
+  chmod 0755 "$W/src-home/$b"
+  for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
+    tar -czf "$W/assets-home/${b}_${V}_${t}.tar.gz" -C "$W/src-home" "$b"
+  done
+done
+(cd "$W/assets-home" && sha256 ./*.tar.gz | sed 's#  \./#  #' > checksums.txt && write_proof)
+# Keep $STUB_DEFAULT_DIR literal so home-install.sh resolves it at runtime.
+# shellcheck disable=SC2016
+sed 's#DIR="/usr/local/bin"#DIR="$STUB_DEFAULT_DIR"#' "$INSTALLER" > "$W/home-install.sh"
+chmod 0755 "$W/home-install.sh"
+
+run_home() { # run_home CWD ENV=VAL... — runs home-install.sh with overrides unset by default
+  cwd=$1; shift
+  n=$((n+1)); c="$W/case$n"; mkdir -p "$c/home" "$c/default"; : > "$c/urls"; : > "$c/cerebe.log"
+  # shellcheck disable=SC2086
+  (unset CEREBE_INSTALL_DIR CI CEREBE_SKIP_REPO
+    cd "$cwd" && env PATH="$W/bin:$PATH" HOME="$c/home" \
+      STUB_DEFAULT_DIR="$c/default" STUB_LOG="$c/urls" STUB_ASSETS="$W/assets-home" \
+      STUB_API_BODY="$FIXTURE" STUB_COSIGN_LOG="$c/cosign" STUB_SLSA_LOG="$c/slsa" \
+      STUB_CEREBE_LOG="$c/cerebe.log" STUB_BIN_VERSION="$V" \
+      EXPECT_IDENTITY="$EXPECT_IDENTITY" EXPECT_ISSUER="$EXPECT_ISSUER" \
+      EXPECT_SOURCE="$EXPECT_SOURCE" EXPECT_BUILDER="$EXPECT_BUILDER" \
+      "$@" $TEST_SH "$W/home-install.sh") > "$c/out" 2>&1
+  rc=$?
+  grep -E '^cerebe (setup|install|init|doctor)( |$)' "$c/cerebe.log" > "$c/calls" || true
+}
+calls_are() {
+  if [ $# -eq 0 ]; then : > "$c/want"; else printf '%s\n' "$@" > "$c/want"; fi
+  diff -u "$c/want" "$c/calls" >/dev/null 2>&1
+}
+make_repo() { # make_repo DIR [WITH_CONFIG]
+  mkdir -p "$1"
+  git -C "$1" init -q
+  printf '%s\n' '# Fixture AGENTS' > "$1/AGENTS.md"
+  printf '%s\n' 'tracked' > "$1/README.txt"
+  if [ "${2:-}" = yes ]; then
+    mkdir -p "$1/cerebe"
+    printf '%s\n' '{}' > "$1/cerebe/config.json"
+  fi
+  git -C "$1" add -A
+  git -C "$1" -c user.name=Test -c user.email=test@example.com commit -q -m 'fixture repo'
+}
+repo_clean() {
+  [ -z "$(git -C "$1" status --porcelain)" ] && [ -z "$(git -C "$1" diff --cached)" ]
+}
+
+# Non-git cwd: setup --scope home runs; doctor is skipped cleanly.
+mkdir -p "$W/outside"
+run_home "$W/outside"
+report "$([ "$rc" -eq 0 ] && calls_are 'cerebe setup --scope home' && grep -qF 'Not a git repository' "$c/out" && echo yes || echo no)" \
+  "outside a git repo runs setup --scope home and skips doctor"
+
+# Binaries-only overrides skip setup and doctor.
+for ov in "CI=1" "CEREBE_SKIP_REPO=1" "CEREBE_INSTALL_DIR=$W/ov-bin"; do
+  run_home "$W/outside" "$ov"
+  report "$([ "$rc" -eq 0 ] && calls_are && echo yes || echo no)" \
+    "override $ov skips setup and doctor"
+done
+
+if command -v git >/dev/null 2>&1; then
+  git init --bare -q "$W/repo-bare.git"
+  run_home "$W/repo-bare.git"
+  report "$([ "$rc" -eq 0 ] && calls_are 'cerebe setup --scope home' && grep -qF 'Not a git repository' "$c/out" && echo yes || echo no)" \
+    "bare git repo runs setup --scope home and skips doctor"
+
+  make_repo "$W/repo-fresh" no
+  run_home "$W/repo-fresh"
+  report "$([ "$rc" -eq 0 ] && calls_are 'cerebe setup --scope home' 'cerebe doctor' && repo_clean "$W/repo-fresh" && echo yes || echo no)" \
+    "fresh git repo runs setup --scope home then doctor with zero repo mutations"
+
+  make_repo "$W/repo-adopted" yes
+  run_home "$W/repo-adopted"
+  report "$([ "$rc" -eq 0 ] && calls_are 'cerebe setup --scope home' 'cerebe doctor' && repo_clean "$W/repo-adopted" && echo yes || echo no)" \
+    "repo with cerebe/config.json still runs setup --scope home then doctor (never init)"
+
+  make_repo "$W/repo-setup-fail" no
+  run_home "$W/repo-setup-fail" STUB_SETUP_FAIL=1
+  report "$([ "$rc" -ne 0 ] && calls_are 'cerebe setup --scope home' && grep -qF 'fixture setup: failed' "$c/out" && repo_clean "$W/repo-setup-fail" && echo yes || echo no)" \
+    "failing setup stops before doctor and leaves repo clean"
+
+  make_repo "$W/repo-doctor-fail" no
+  run_home "$W/repo-doctor-fail" STUB_DOCTOR_FAIL=1
+  report "$([ "$rc" -ne 0 ] && calls_are 'cerebe setup --scope home' 'cerebe doctor' && grep -qF 'fixture doctor: blocking row' "$c/out" && repo_clean "$W/repo-doctor-fail" && echo yes || echo no)" \
+    "blocking doctor fails install and leaves repo clean"
+
+  for ov in "CI=1" "CEREBE_SKIP_REPO=1" "CEREBE_INSTALL_DIR=$W/ov-repo-bin"; do
+    make_repo "$W/repo-ov-$(printf '%s' "${ov%%=*}")" yes
+    run_home "$W/repo-ov-$(printf '%s' "${ov%%=*}")" "$ov"
+    report "$([ "$rc" -eq 0 ] && calls_are && repo_clean "$W/repo-ov-$(printf '%s' "${ov%%=*}")" && echo yes || echo no)" \
+      "override $ov inside repo skips setup and doctor and leaves repo clean"
+  done
+
+  # Negative controls: repo_clean must reject tracked modifications and staged files.
+  make_repo "$W/repo-dirty-mod" no
+  printf '%s\n' 'mutated' >> "$W/repo-dirty-mod/AGENTS.md"
+  also "repo_clean rejects modified tracked file" not repo_clean "$W/repo-dirty-mod"
+
+  make_repo "$W/repo-dirty-staged" no
+  printf '%s\n' 'staged' > "$W/repo-dirty-staged/new.txt"
+  git -C "$W/repo-dirty-staged" add new.txt
+  also "repo_clean rejects staged file" not repo_clean "$W/repo-dirty-staged"
+else
+  echo "# SKIP git-repo cleanliness cases (git not installed)"
+fi
+
 echo "1..$n"
 if [ "$failed" -eq 0 ]; then echo "# all $n passed ($TEST_SH)"; else echo "# $failed of $n FAILED ($TEST_SH)"; fi
 [ "$failed" -eq 0 ]

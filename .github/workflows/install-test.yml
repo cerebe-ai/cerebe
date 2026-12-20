@@ -123,6 +123,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/install/signed.ps1
+      - name: Signed default-flow smoke test (v9.32.0)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/install/signed-default-flow.ps1
 
   offline:
     name: ${{ matrix.os }} · ${{ matrix.shell }}
@@ -165,7 +169,7 @@ jobs:
         run: docker run --rm -v "$PWD:/w:ro" -w /w alpine:3 sh tests/install/windows-handoff.sh
 
   signed:
-    name: signed v9.5.0
+    name: signed v9.5.0 and default flow (v9.32.0)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -175,6 +179,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh tests/install/signed-v9.5.0.sh
+      - name: Verify the signed default installer flow (setup --scope home + doctor)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Run as an unprivileged user inside ubuntu:24.04 so /usr/local/bin is
+          # root-owned 0755 (non-writable), exercising the $HOME/.local/bin fallback
+          # with zero host mutation and no token passed into the container.
+          t=$(mktemp -d)
+          trap 'rm -rf "$t"' EXIT
+          chmod 0755 "$t"
+          cp install.sh tests/install/signed-default-flow.sh "$t/"
+          gh api repos/cerebe-ai/cerebe/releases/tags/v9.32.0 > "$t/release.json"
+          chmod 0644 "$t/install.sh" "$t/signed-default-flow.sh" "$t/release.json"
+          docker run --rm -v "$t:/w:ro" ubuntu:24.04 sh -c '
+            set -eu
+            apt-get update -qq >/dev/null
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl git tar gzip >/dev/null
+            useradd -m -s /bin/sh smoke
+            su -s /bin/sh smoke -c "TEST_RELEASE_JSON=/w/release.json INSTALLER=/w/install.sh sh /w/signed-default-flow.sh"
+          '
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -184,7 +208,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: shellcheck
-        run: shellcheck --version && shellcheck -s sh install.sh tests/install/run.sh tests/install/windows-handoff.sh tests/install/signed-v9.5.0.sh tests/setup/run.sh
+        run: shellcheck --version && shellcheck -s sh install.sh tests/install/run.sh tests/install/windows-handoff.sh tests/install/signed-v9.5.0.sh tests/install/signed-default-flow.sh tests/setup/run.sh
 
       - name: Setup action pins the verifiers and runs install.sh
         run: sh tests/setup/run.sh
