@@ -352,6 +352,10 @@ INSTALLER=$saved
 refuses "asset download fails" "download failed: $A" cerebe STUB_ASSETS="$(assets_with gone rm "$A")"
 
 # --- home-only setup (ADR 0096 Rule 5 / ADR 0177) ------------------------------
+# Offline unit fixture: stubs `cerebe` for deterministic installer branching and
+# error-handling tests. End-to-end verification against the real signed v9.32.0
+# release binary (without CEREBE_INSTALL_DIR, CI, or CEREBE_SKIP_REPO) runs in
+# tests/install/signed-default-flow.sh and tests/install/signed-default-flow.ps1.
 mkdir -p "$W/assets-home" "$W/src-home"
 for b in cerebe cyclone; do
   cat > "$W/src-home/$b" <<'STUB'

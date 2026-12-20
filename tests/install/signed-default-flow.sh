@@ -45,12 +45,16 @@ else
     "https://api.github.com/repos/cerebe-ai/cerebe/releases/tags/v${V}" -o "$W/release.json"
 fi
 
-# Create a fresh unadopted repository with an existing AGENTS.md.
+# Create a fresh unadopted repository with an existing AGENTS.md and active hooks.
 git -C "$REPO" init -q
 printf '# Fixture\n' > "$REPO/README.md"
 printf '# Existing agent instructions\nKeep this file untouched.\n' > "$REPO/AGENTS.md"
 git -C "$REPO" add README.md AGENTS.md
 git -C "$REPO" -c user.name='Fixture' -c user.email='fixture@example.invalid' commit -q -m 'initial'
+mkdir -p "$REPO/.git/hooks"
+printf '#!/bin/sh\n# existing user pre-commit hook sentinel\nexit 0\n' > "$REPO/.git/hooks/pre-commit"
+printf '#!/bin/sh\n# existing user pre-push hook sentinel\nexit 0\n' > "$REPO/.git/hooks/pre-push"
+chmod 0755 "$REPO/.git/hooks/pre-commit" "$REPO/.git/hooks/pre-push"
 
 snapshot_repo() { # snapshot_repo PREFIX
   prefix=$1
@@ -62,9 +66,30 @@ snapshot_repo() { # snapshot_repo PREFIX
   (cd "$REPO" && sha256 README.md AGENTS.md) > "$W/${prefix}.sha256"
   find "$REPO" -path "$REPO/.git" -prune -o -print | LC_ALL=C sort > "$W/${prefix}.tree"
   if [ -d "$REPO/.git/hooks" ]; then
-    find "$REPO/.git/hooks" -mindepth 1 -maxdepth 1 | LC_ALL=C sort > "$W/${prefix}.hooks"
+    (
+      cd "$REPO/.git/hooks"
+      find . -mindepth 1 | LC_ALL=C sort | while IFS= read -r entry; do
+        if [ -L "$entry" ]; then
+          printf 'symlink\t%s\t%s\n' "$entry" "$(readlink "$entry")"
+        elif [ -f "$entry" ]; then
+          mode=nonexec
+          [ -x "$entry" ] && mode='exec'
+          hash=$(sha256 "$entry" | awk '{print $1}')
+          printf 'file\t%s\t%s\t%s\n' "$mode" "$entry" "$hash"
+        elif [ -d "$entry" ]; then
+          printf 'dir\t%s\n' "$entry"
+        else
+          printf 'other\t%s\n' "$entry"
+        fi
+      done
+    ) > "$W/${prefix}.hooks"
   else
     : > "$W/${prefix}.hooks"
+  fi
+  if [ -f "$REPO/.git/config" ]; then
+    (cd "$REPO" && sha256 .git/config) > "$W/${prefix}.gitconfig"
+  else
+    : > "$W/${prefix}.gitconfig"
   fi
 }
 
@@ -72,7 +97,7 @@ check_repo_unchanged() { # check_repo_unchanged LABEL
   label=$1
   snapshot_repo after
   bad=0
-  for part in head status diff cached index sha256 tree hooks; do
+  for part in head status diff cached index sha256 tree hooks gitconfig; do
     if ! cmp -s "$W/before.${part}" "$W/after.${part}"; then
       printf '# repo %s changed:\n' "$part"
       diff -u "$W/before.${part}" "$W/after.${part}" | sed 's/^/#   /' || true
@@ -110,6 +135,12 @@ run_isolated() { # run_isolated CWD CMD...
 }
 
 snapshot_repo before
+if grep -qF './pre-commit' "$W/before.hooks" && grep -qF './pre-push' "$W/before.hooks"; then
+  say yes "fixture seeds active pre-commit and pre-push hooks with content hashes"
+else
+  say no "fixture seeds active pre-commit and pre-push hooks with content hashes"
+  sed 's/^/#   /' "$W/before.hooks"
+fi
 
 # Run the real installer from inside the unadopted repo with no binaries-only overrides.
 if run_isolated "$REPO" sh "$INSTALLER" > "$W/install.out" 2>&1; then

@@ -52,9 +52,22 @@ function Get-RepoSnapshot {
         $_.FullName.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
     } | Sort-Object)
     $hooksDir = Join-Path $repo '.git\hooks'
+    $hooksRoot = [IO.Path]::GetFullPath($hooksDir).TrimEnd('\', '/')
     $hooks = if (Test-Path -LiteralPath $hooksDir -PathType Container) {
-        @(Get-ChildItem -LiteralPath $hooksDir -Force | ForEach-Object { $_.Name } | Sort-Object)
+        @(Get-ChildItem -LiteralPath $hooksDir -Recurse -Force | ForEach-Object {
+            $rel = $_.FullName.Substring($hooksRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+            if ($_.PSIsContainer) {
+                "dir`t$rel"
+            } else {
+                $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+                "file`t$rel`t$h"
+            }
+        } | Sort-Object)
     } else { @() }
+    $gitConfigPath = Join-Path $repo '.git\config'
+    $gitConfigSha = if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) {
+        (Get-FileHash -LiteralPath $gitConfigPath -Algorithm SHA256).Hash
+    } else { '' }
     return @{
         head = Invoke-GitChecked @('rev-parse', 'HEAD')
         status = Invoke-GitChecked @('status', '--porcelain=v1', '-uall')
@@ -65,12 +78,13 @@ function Get-RepoSnapshot {
         agentsSha = (Get-FileHash -LiteralPath (Join-Path $repo 'AGENTS.md') -Algorithm SHA256).Hash
         tree = ($tree -join "`n")
         hooks = ($hooks -join "`n")
+        gitConfigSha = $gitConfigSha
     }
 }
 
 function Assert-RepoUnchanged($Before, [string]$Label) {
     $after = Get-RepoSnapshot
-    foreach ($key in @('head', 'status', 'diff', 'cached', 'index', 'readmeSha', 'agentsSha', 'tree', 'hooks')) {
+    foreach ($key in @('head', 'status', 'diff', 'cached', 'index', 'readmeSha', 'agentsSha', 'tree', 'hooks', 'gitConfigSha')) {
         if ($Before[$key] -cne $after[$key]) {
             throw "$Label - repo $key changed.`nBefore:`n$($Before[$key])`nAfter:`n$($after[$key])"
         }
@@ -146,7 +160,17 @@ try {
     $null = Invoke-GitChecked @('add', 'README.md', 'AGENTS.md')
     $null = Invoke-GitChecked @('-c', 'core.autocrlf=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'initial')
 
+    # Seed active pre-commit and pre-push hooks so Get-RepoSnapshot verifies hook content hashes, not only names.
+    $hooksSeedDir = Join-Path $repo '.git\hooks'
+    New-Item -ItemType Directory -Path $hooksSeedDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $hooksSeedDir 'pre-commit'), "#!/bin/sh`n# existing user pre-commit hook sentinel`nexit 0`n", $utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $hooksSeedDir 'pre-push'), "#!/bin/sh`n# existing user pre-push hook sentinel`nexit 0`n", $utf8NoBom)
+
     $before = Get-RepoSnapshot
+    if (!$before.hooks.Contains("file`tpre-commit`t") -or !$before.hooks.Contains("file`tpre-push`t")) {
+        throw "fixture did not record seeded pre-commit and pre-push hook content hashes:`n$($before.hooks)"
+    }
+    Write-Host 'ok - fixture seeds active pre-commit and pre-push hooks with content hashes'
 
     # Run the real installer in a child host process so Out-Host/Write-Host are captured.
     $installRes = Invoke-IsolatedCommand $repo $hostExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer)
