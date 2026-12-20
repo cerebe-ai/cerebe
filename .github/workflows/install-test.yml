@@ -123,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/install/signed.ps1
-      - name: Signed default-flow smoke test (v9.32.0-beta.23)
+      - name: Signed default-flow smoke test (v9.32.0)
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/install/signed-default-flow.ps1
@@ -169,7 +169,7 @@ jobs:
         run: docker run --rm -v "$PWD:/w:ro" -w /w alpine:3 sh tests/install/windows-handoff.sh
 
   signed:
-    name: signed v9.5.0 and default flow (v9.32.0-beta.23)
+    name: signed v9.5.0 and default flow (v9.32.0)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -190,7 +190,7 @@ jobs:
           trap 'rm -rf "$t"' EXIT
           chmod 0755 "$t"
           cp install.sh tests/install/signed-default-flow.sh "$t/"
-          gh api repos/cerebe-ai/cerebe/releases/tags/v9.32.0-beta.23 > "$t/release.json"
+          gh api repos/cerebe-ai/cerebe/releases/tags/v9.32.0 > "$t/release.json"
           chmod 0644 "$t/install.sh" "$t/signed-default-flow.sh" "$t/release.json"
           docker run --rm -v "$t:/w:ro" ubuntu:24.04 sh -c '
             set -eu

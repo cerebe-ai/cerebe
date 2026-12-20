@@ -1,6 +1,6 @@
 #!/bin/sh
 # Signed default-flow smoke test (no CEREBE_INSTALL_DIR, CI, or CEREBE_SKIP_REPO).
-# Pinned to v9.32.0-beta.23, the first signed release carrying
+# Pinned to v9.32.0, the first stable signed release carrying
 # dark-factory#14707 (unadopted-repo doctor advisory fix) and #14711.
 # Verifies real cosign + slsa-verifier checks, $HOME-only `cerebe setup --scope home`,
 # `cerebe doctor` inside an unadopted repo and outside any repo, and zero repo mutation.
@@ -10,7 +10,7 @@ set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 INSTALLER=${INSTALLER:-"$HERE/../../install.sh"}
-V=9.32.0-beta.23
+V=9.32.0
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
