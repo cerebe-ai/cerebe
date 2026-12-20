@@ -69,11 +69,11 @@ function Get-RepoSnapshot {
         (Get-FileHash -LiteralPath $gitConfigPath -Algorithm SHA256).Hash
     } else { '' }
     return @{
-        head = Invoke-GitChecked @('rev-parse', 'HEAD')
-        status = Invoke-GitChecked @('status', '--porcelain=v1', '-uall')
-        diff = Invoke-GitChecked @('diff')
-        cached = Invoke-GitChecked @('diff', '--cached')
-        index = Invoke-GitChecked @('ls-files', '--stage')
+        head = Invoke-GitChecked -GitArgs @('rev-parse', 'HEAD')
+        status = Invoke-GitChecked -GitArgs @('status', '--porcelain=v1', '-uall')
+        diff = Invoke-GitChecked -GitArgs @('diff')
+        cached = Invoke-GitChecked -GitArgs @('diff', '--cached')
+        index = Invoke-GitChecked -GitArgs @('ls-files', '--stage')
         readmeSha = (Get-FileHash -LiteralPath (Join-Path $repo 'README.md') -Algorithm SHA256).Hash
         agentsSha = (Get-FileHash -LiteralPath (Join-Path $repo 'AGENTS.md') -Algorithm SHA256).Hash
         tree = ($tree -join "`n")
@@ -153,12 +153,12 @@ try {
     [IO.File]::WriteAllText($releasePath, ($releaseText -join "`n"), $utf8NoBom)
 
     # Create a fresh unadopted repository with an existing AGENTS.md.
-    $initOut = Invoke-GitChecked @('init', '-q')
+    $initOut = Invoke-GitChecked -GitArgs @('init', '-q')
     $null = $initOut
     [IO.File]::WriteAllText((Join-Path $repo 'README.md'), "# Fixture`n", $utf8NoBom)
     [IO.File]::WriteAllText((Join-Path $repo 'AGENTS.md'), "# Existing agent instructions`nKeep this file untouched.`n", $utf8NoBom)
-    $null = Invoke-GitChecked @('add', 'README.md', 'AGENTS.md')
-    $null = Invoke-GitChecked @('-c', 'core.autocrlf=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'initial')
+    $null = Invoke-GitChecked -GitArgs @('add', 'README.md', 'AGENTS.md')
+    $null = Invoke-GitChecked -GitArgs @('-c', 'core.autocrlf=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'initial')
 
     # Seed active pre-commit and pre-push hooks so Get-RepoSnapshot verifies hook content hashes, not only names.
     $hooksSeedDir = Join-Path $repo '.git\hooks'
@@ -173,7 +173,7 @@ try {
     Write-Host 'ok - fixture seeds active pre-commit and pre-push hooks with content hashes'
 
     # Run the real installer in a child host process so Out-Host/Write-Host are captured.
-    $installRes = Invoke-IsolatedCommand $repo $hostExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer)
+    $installRes = Invoke-IsolatedCommand -Cwd $repo -Exe $hostExe -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer)
     if ($installRes.Code -ne 0) {
         throw "default install.ps1 failed (exit $($installRes.Code)):`n$($installRes.Text)"
     }
@@ -190,7 +190,7 @@ try {
     if (!(Test-Path -LiteralPath $cerebeBin -PathType Leaf) -or !(Test-Path -LiteralPath $cycloneBin -PathType Leaf)) {
         throw "expected binaries missing under isolated LOCALAPPDATA ($binDir):`n$($installRes.Text)"
     }
-    $verRes = Invoke-IsolatedCommand $outside $cerebeBin @('--version')
+    $verRes = Invoke-IsolatedCommand -Cwd $outside -Exe $cerebeBin -CmdArgs @('--version')
     if ($verRes.Code -ne 0 -or !$verRes.Text.Contains($version)) {
         throw "unexpected installed cerebe --version (exit $($verRes.Code)): $($verRes.Text)"
     }
@@ -198,7 +198,7 @@ try {
 
     Assert-RepoUnchanged $before 'default install.ps1 leaves unadopted repo working tree, index, AGENTS.md, and hooks unchanged'
 
-    $docRepo = Invoke-IsolatedCommand $repo $cerebeBin @('doctor')
+    $docRepo = Invoke-IsolatedCommand -Cwd $repo -Exe $cerebeBin -CmdArgs @('doctor')
     if ($docRepo.Code -ne 0 -or !$docRepo.Text.Contains('All checks passed.') -or !$docRepo.Text.Contains('setup.harness-wiring')) {
         throw "standalone cerebe doctor failed inside unadopted repo (exit $($docRepo.Code)):`n$($docRepo.Text)"
     }
@@ -206,7 +206,7 @@ try {
 
     Assert-RepoUnchanged $before 'standalone cerebe.exe doctor leaves unadopted repo unchanged'
 
-    $docOutside = Invoke-IsolatedCommand $outside $cerebeBin @('doctor')
+    $docOutside = Invoke-IsolatedCommand -Cwd $outside -Exe $cerebeBin -CmdArgs @('doctor')
     if ($docOutside.Code -ne 0 -or !$docOutside.Text.Contains('All checks passed.')) {
         throw "standalone cerebe doctor failed outside any git repo (exit $($docOutside.Code)):`n$($docOutside.Text)"
     }

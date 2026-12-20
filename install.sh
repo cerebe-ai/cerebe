@@ -358,7 +358,7 @@ export PATH="$DIR:$PATH"
 log "Configuring workstation harnesses in \$HOME (cerebe setup --scope home)."
 (cd "$ORIG_CWD" && "$DIR/cerebe" setup --scope home)
 if ! command -v git >/dev/null 2>&1 \
-   || ! git -C "$ORIG_CWD" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+   || [ "$(git -C "$ORIG_CWD" rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then
   printf '\nNot a git repository — skipping repo doctor checks.\n'
   printf 'Run cerebe doctor inside a git repository when ready.\n'
   exit 0

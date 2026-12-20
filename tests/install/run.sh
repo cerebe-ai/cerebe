@@ -438,6 +438,11 @@ for ov in "CI=1" "CEREBE_SKIP_REPO=1" "CEREBE_INSTALL_DIR=$W/ov-bin"; do
 done
 
 if command -v git >/dev/null 2>&1; then
+  git init --bare -q "$W/repo-bare.git"
+  run_home "$W/repo-bare.git"
+  report "$([ "$rc" -eq 0 ] && calls_are 'cerebe setup --scope home' && grep -qF 'Not a git repository' "$c/out" && echo yes || echo no)" \
+    "bare git repo runs setup --scope home and skips doctor"
+
   make_repo "$W/repo-fresh" no
   run_home "$W/repo-fresh"
   report "$([ "$rc" -eq 0 ] && calls_are 'cerebe setup --scope home' 'cerebe doctor' && repo_clean "$W/repo-fresh" && echo yes || echo no)" \
